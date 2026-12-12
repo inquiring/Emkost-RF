@@ -94,7 +94,14 @@ const selectRecentLeadsStatement = db.prepare(`
 
 const PHONE_PATTERN = /^\+7 \(\d{3}\) \d{3}-\d{2}-\d{2}$/;
 
-app.use(express.json({ limit: '1mb' }));
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  if (req.path.startsWith('/api/')) res.setHeader('Cache-Control', 'no-store');
+  next();
+});
+app.use(express.json({ limit: '64kb' }));
 app.use('/assets', express.static(path.join(__dirname, 'assets')));
 app.use('/docs', express.static(path.join(__dirname, 'docs')));
 
@@ -136,7 +143,6 @@ app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
     databaseReady: true,
-    databasePath: resolvedDatabasePath,
     adminConfigured: !!ADMIN_TOKEN,
     telegramConfigured: !!process.env.TELEGRAM_BOT_TOKEN && TELEGRAM_TARGET_CHATS.length > 0,
     telegramTargetsCount: TELEGRAM_TARGET_CHATS.length,
@@ -181,6 +187,7 @@ const sendTelegramNotification = async (text) => {
     try {
       const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
         method: 'POST',
+        signal: AbortSignal.timeout(10000),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           chat_id: chatId,
@@ -234,9 +241,6 @@ const getAdminTokenFromRequest = (req) => {
     return authHeader.slice('Bearer '.length).trim();
   }
 
-  if (typeof req.query.token === 'string') {
-    return req.query.token.trim();
-  }
 
   return '';
 };
@@ -270,7 +274,8 @@ const normalizeLimit = (value) => {
 };
 
 const escapeCsv = (value) => {
-  const stringValue = value == null ? '' : String(value);
+  let stringValue = value == null ? '' : String(value);
+  if (/^[\s\uFEFF]*[=+@-]|^[\t\r\n]/.test(stringValue)) stringValue = "'" + stringValue;
 
   if (/[",\n]/.test(stringValue)) {
     return `"${stringValue.replaceAll('"', '""')}"`;
@@ -331,7 +336,7 @@ app.post('/api/create-order', async (req, res) => {
     const delivery = typeof body.delivery === 'string' ? body.delivery.trim() : '';
     const consent = body.consent;
 
-    if (!name || !phone || !volume || !purpose || !delivery || !consent) {
+    if (!name || !phone || !volume || !purpose || !delivery || consent !== true) {
       return res.status(400).json({ ok: false, message: 'Заполните обязательные поля формы.' });
     }
 
@@ -362,7 +367,7 @@ app.post('/api/create-order', async (req, res) => {
     console.error('[create-order]', error);
     return res.status(500).json({
       ok: false,
-      message: error instanceof Error ? error.message : 'Не удалось отправить заявку.',
+      message: 'Не удалось отправить заявку.',
     });
   }
 });
